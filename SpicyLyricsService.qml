@@ -31,7 +31,15 @@ Item {
     readonly property string trackTitle: player ? String(player.trackTitle || "") : ""
     readonly property string trackArtist: player ? String(player.trackArtist || "") : ""
     readonly property real duration: player ? Math.max(0, Number(player.length) || 0) : 0
-    readonly property string currentTrackKey: player && trackTitle ? JSON.stringify([trackTitle, trackArtist, String(player.trackAlbum || ""), duration, player.metadata ? String(player.metadata["mpris:trackid"] || "") : ""]) : ""
+    readonly property string currentTrackKey: player && trackTitle ? JSON.stringify([trackTitle, trackArtist, String(player.trackAlbum || "")]) : ""
+    property real stableDuration: 0
+    property bool durationSettled: false
+    property real _lastObservedDuration: 0
+    property string _durationKey: ""
+    property real _retriedDuration: 0
+    property int _durationRetries: 0
+    property bool _pendingDurationRetry: false
+    property bool _searchedCurrentTrack: false
 
     property var lyrics: []
     readonly property bool hasLyrics: lyrics.length > 0
@@ -106,7 +114,7 @@ Item {
         }
     }
     function normalizeLyrics(lines) {
-        return Codec.normalize(lines, duration);
+        return Codec.normalize(lines, stableDuration);
     }
     function getLineOpacity(index, current) {
         return index === current ? 1 : index < current ? .497 : .51;
@@ -145,7 +153,7 @@ Item {
     }
     function tick() {
         let p = anchorPosition + (Date.now() - anchorTime) / 1000 * playbackRate;
-        currentPosition = Math.max(0, duration > 0 ? Math.min(duration, p) : p);
+        currentPosition = Math.max(0, duration > anchorPosition ? Math.min(duration, p) : p);
     }
     FrameAnimation {
         running: root.clockRunning
@@ -183,11 +191,84 @@ Item {
             root.triggerSearch();
         }
     }
-    onCurrentTrackKeyChanged: triggerSearch()
+    function _resetDurationStability() {
+        durationSettleTimer.stop();
+        _durationKey = currentTrackKey;
+        _lastObservedDuration = duration;
+        stableDuration = 0;
+        durationSettled = false;
+        _retriedDuration = 0;
+        _durationRetries = 0;
+        _pendingDurationRetry = false;
+        if (currentTrackKey && duration > 0)
+            durationSettleTimer.restart();
+    }
+    function _maybeRetryWithSettledDuration() {
+        if (!durationSettled || stableDuration <= 0 || hasLyrics || !automaticLookupEnabled || subscribers <= 0 || !currentTrackKey)
+            return false;
+        if (_durationRetries >= 2 || Math.abs(stableDuration - _retriedDuration) < 5)
+            return false;
+        _pendingDurationRetry = false;
+        _retriedDuration = stableDuration;
+        _durationRetries++;
+        lastAttempt = 0;
+        Qt.callLater(root.beginSearch);
+        return true;
+    }
+    Timer {
+        id: durationSettleTimer
+        interval: 3000
+        onTriggered: {
+            if (!root.currentTrackKey || root.duration <= 0)
+                return;
+            root.stableDuration = root.duration;
+            root.durationSettled = true;
+            if (!root.hasLyrics && root.subscribers > 0 && root.automaticLookupEnabled) {
+                if (root.activeSession)
+                    root._pendingDurationRetry = true;
+                else
+                    root._maybeRetryWithSettledDuration();
+            }
+        }
+    }
+    onCurrentTrackKeyChanged: {
+        if (_durationKey !== currentTrackKey)
+            _resetDurationStability();
+        triggerSearch();
+    }
+    onDurationChanged: {
+        if (!currentTrackKey) {
+            durationSettleTimer.stop();
+            return;
+        }
+        if (_durationKey !== currentTrackKey) {
+            _resetDurationStability();
+            return;
+        }
+        if (Math.abs(duration - _lastObservedDuration) < 0.25)
+            return;
+        _lastObservedDuration = duration;
+        if (duration <= 0) {
+            stableDuration = 0;
+            durationSettled = false;
+            durationSettleTimer.stop();
+            return;
+        }
+        // Leave duration out of matching while the player is still buffering a growing length.
+        stableDuration = 0;
+        durationSettled = false;
+        durationSettleTimer.restart();
+    }
     onPlayerChanged: {
         seekGuardUntil = 0;
+        if (_durationKey !== currentTrackKey)
+            _resetDurationStability();
         syncPosition(true);
         triggerSearch();
+    }
+    Component.onCompleted: {
+        if (currentTrackKey)
+            _resetDurationStability();
     }
 
     onHasNetworkPermChanged: {
@@ -216,11 +297,15 @@ Item {
         source = "";
         loading = false;
         lastAttempt = 0;
+        _searchedCurrentTrack = false;
         if (subscribers > 0 && currentTrackKey) {
             triggerSearch();
         }
     }
-    Component.onDestruction: cancelRequests()
+    Component.onDestruction: {
+        durationSettleTimer.stop();
+        cancelRequests();
+    }
 
     function cancelRequests() {
         generation++;
@@ -246,6 +331,7 @@ Item {
             source = "";
             loading = false;
             lastAttempt = 0;
+            _searchedCurrentTrack = false;
             seekGuardUntil = 0;
             syncPosition(true);
             seekRevision++;
@@ -256,11 +342,11 @@ Item {
             let needsUpgrade = preferredProvider !== "auto"
                     ? (source !== preferredProvider)
                     : (quality(lyrics) < 3);
-            if (automaticLookupEnabled && needsUpgrade && source.indexOf("Local") !== 0 && !activeSession && Date.now() - lastAttempt >= 30000)
+            if (automaticLookupEnabled && needsUpgrade && !_searchedCurrentTrack && source.indexOf("Local") !== 0 && !activeSession)
                 searchDelay.restart();
             return;
         }
-        if (loading || Date.now() - lastAttempt < 30000)
+        if (loading || _searchedCurrentTrack || Date.now() - lastAttempt < 30000)
             return;
         searchDelay.restart();
     }
@@ -296,6 +382,8 @@ Item {
             }
             root.cancelRequests();
             root.loading = false;
+            if (root._pendingDurationRetry)
+                root._maybeRetryWithSettledDuration();
         }
     }
     function _cacheKey(key) {
@@ -383,7 +471,7 @@ Item {
             return false;
         let mode = quality(lines);
         let rank = providerRank(provider);
-        let score = Codec.candidateScore(lines, details, rank, duration);
+        let score = Codec.candidateScore(lines, details, rank, session.durationSec);
         let pref = session.preferred || "auto";
         let isPref = pref !== "auto" && provider === pref;
         let prevIsPref = pref !== "auto" && session.provider === pref;
@@ -442,7 +530,7 @@ Item {
             album: String(player.trackAlbum || ""),
             rawTitle: trackTitle,
             rawArtist: trackArtist,
-            durationSec: duration,
+            durationSec: stableDuration,
             quality: 0,
             providerRank: 0,
             candidateScore: 0,
@@ -464,7 +552,7 @@ Item {
             session.provider = saved.source || "";
             session.candidateScore = Codec.finite(saved.selectionScore)
                     ? saved.selectionScore
-                    : Codec.candidateScore(saved.lines, null, session.providerRank, duration);
+                    : Codec.candidateScore(saved.lines, null, session.providerRank, session.durationSec);
             loading = false;
             let needsUpgrade = session.preferred === "auto" && session.quality < 3 && source.indexOf("Local") !== 0;
             if (automaticLookupEnabled && needsUpgrade) {
@@ -492,6 +580,7 @@ Item {
             preferredGraceTimer.stop();
             return;
         }
+        _searchedCurrentTrack = true;
         if (session.preferred !== "auto")
             preferredGraceTimer.restart();
         else
@@ -538,6 +627,9 @@ Item {
         loading = false;
         deadline.stop();
         preferredGraceTimer.stop();
+        activeSession = null;
+        if (_pendingDurationRetry)
+            _maybeRetryWithSettledDuration();
     }
     function diagnose(session, provider, details) {
         if (!valid(session))
@@ -620,7 +712,7 @@ Item {
         };
         request(session, url, function (lyric, status) {
             let raw = lyric ? (lyric.yrc && lyric.yrc.lyric) || (lyric.klyric && lyric.klyric.lyric) || (lyric.lrc && lyric.lrc.lyric) || "" : "";
-            let lines = Codec.parse(raw, duration);
+            let lines = Codec.parse(raw, session.durationSec);
             diagnose(session, "NetEase", {
                 stage: legacy ? "legacy-lyrics" : "word-lyrics",
                 songId: songId,
@@ -646,10 +738,10 @@ Item {
             return false;
         let raw = record.syncedLyrics || record.plainLyrics || "";
         let lines = (record.hasWordSync && record.lyricsfile)
-                ? Codec.parseLyricsfile(record.lyricsfile, duration)
+                ? Codec.parseLyricsfile(record.lyricsfile, session.durationSec)
                 : [];
         if (!lines.length && raw)
-            lines = Codec.parse(raw, duration);
+            lines = Codec.parse(raw, session.durationSec);
         if (!lines.length)
             return false;
         let match = Match.scoreCandidateMatch(record.trackName || record.name,
@@ -700,7 +792,7 @@ Item {
             let lines = [];
             let match = Match.MIN_ACCEPT_SCORE + 10;
             if (data && data.lyrics && data.lyrics.available !== false)
-                lines = Codec.parseQobuzify(data.lyrics, duration);
+                lines = Codec.parseQobuzify(data.lyrics, session.durationSec);
             if (lines.length && data.track)
                 match = Match.scoreCandidateMatch(data.track.name, data.track.artist,
                         (Number(data.track.durationMs) || 0) / 1000, data.track.album, session);
@@ -759,7 +851,7 @@ Item {
                 return;
             }
             request(session, amllBaseUrl + "/lyrics/get?" + id, function (doc, st) {
-                let lines = Codec.parseTtml(doc && doc.data ? doc.data.lyrics : "", duration);
+                let lines = Codec.parseTtml(doc && doc.data ? doc.data.lyrics : "", session.durationSec);
                 diagnose(session, "AMLL", {
                     stage: "ttml",
                     httpStatus: st,
@@ -794,7 +886,7 @@ Item {
             let match = Match.scoreCandidateMatch(hit.title, hit.artist,
                     hit.duration, hit.album, session);
             request(session, lrcRedBaseUrl + "/s/" + encodeURIComponent(hit.isrc) + ".ttml", function (text, st) {
-                let lines = Codec.parseTtml(text, duration);
+                let lines = Codec.parseTtml(text, session.durationSec);
                 diagnose(session, "lrc.red", {
                     stage: "ttml",
                     httpStatus: st,
@@ -820,7 +912,7 @@ Item {
         if (session.durationSec > 0)
             url += "&duration=" + Math.round(session.durationSec);
         request(session, url, function (data, status) {
-            let lines = data ? Codec.parseLyricsPlus(data, duration) : [];
+            let lines = data ? Codec.parseLyricsPlus(data, session.durationSec) : [];
             let match = Match.MIN_ACCEPT_SCORE + 12;
             if (data && data.metadata) {
                 let metaDur = Number(data.metadata.duration || 0);
@@ -869,7 +961,7 @@ Item {
             });
             request(session, qqMusicApiUrl, function (doc, st) {
                 let raw = (doc && doc.req_0 && doc.req_0.data && doc.req_0.data.lyric) ? doc.req_0.data.lyric : "";
-                let lines = raw ? Codec.parseQQ(raw, duration) : [];
+                let lines = raw ? Codec.parseQQ(raw, session.durationSec) : [];
                 diagnose(session, "QQ Music", {
                     stage: "lrc",
                     httpStatus: st,
@@ -897,7 +989,7 @@ Item {
             let lyricUrl = kuwoLyricBaseUrl + "/newh5/singles/songinfoandlrc?musicId=" + encodeURIComponent(picked.song.id);
             request(session, lyricUrl, function (doc, st) {
                 let lrclist = (doc && doc.data && Array.isArray(doc.data.lrclist)) ? doc.data.lrclist : [];
-                let lines = Codec.parseKuWo(lrclist, duration);
+                let lines = Codec.parseKuWo(lrclist, session.durationSec);
                 diagnose(session, "KuWo", {
                     stage: "lrc",
                     httpStatus: st,
@@ -939,7 +1031,7 @@ Item {
                             session.provider = root.source;
                             session.candidateScore = Codec.finite(data.selectionScore)
                                     ? data.selectionScore
-                                    : Codec.candidateScore(lines, null, session.providerRank, duration);
+                                    : Codec.candidateScore(lines, null, session.providerRank, session.durationSec);
                             root.loading = false;
                             root.remember(session.key, lines, root.source, session.candidateScore);
                             let needsUpgrade = session.preferred === "auto" && session.quality < 3 && root.source.indexOf("Local") !== 0;
@@ -971,7 +1063,7 @@ Item {
         if (key !== currentTrackKey || !content)
             return;
         let isTtml = /<tt\b|<p\b[^>]*\bbegin=/i.test(content);
-        let lines = isTtml ? Codec.parseTtml(content, duration) : Codec.parse(content, duration);
+        let lines = isTtml ? Codec.parseTtml(content, stableDuration) : Codec.parse(content, stableDuration);
         if (!lines.length)
             return;
         cancelRequests();
