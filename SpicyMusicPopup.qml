@@ -1,4 +1,4 @@
-// Copied from Serpantinum media/MusicPopup.qml (AGPL-3.0); changes are marked "wave:"
+// Adapted from Serpantinum media/MusicPopup.qml (AGPL-3.0) for Spicy Lyrics plugin
 import QtQuick
 import QtQuick.Window
 import QtQuick.Layouts
@@ -12,9 +12,8 @@ MusicEqualizerState {
     visible: false
     focus: true
 
-    // wave: the plugin object, and the track whose lyrics were picked from a file
     property var plugin: PluginManager.contextFor("chelovek231.wave-lyrics")
-    property string manualKey: ""
+    readonly property var lyricsService: (plugin && plugin.main && plugin.main.lyricsService) ? plugin.main.lyricsService : fallbackLyricsService
     property bool _eqLoaded: false
     property bool _audioLoaded: false
     property bool _lyricsLoaded: false
@@ -24,6 +23,10 @@ MusicEqualizerState {
         if (idx === 0) _eqLoaded = true;
         else if (idx === 1) _audioLoaded = true;
         else if (idx === 2) _lyricsLoaded = true;
+    }
+
+    SpicyLyricsService {
+        id: fallbackLyricsService
     }
 
     property alias maskRectOuter: borderLayer.maskRectOuter
@@ -70,12 +73,14 @@ MusicEqualizerState {
     readonly property bool lyricsWanted: popupRoot.active && (bottomSectionSwitch.currentIndex === 2)
 
     SubscriptionGate {
-        target: Lyrics
+        target: popupRoot.lyricsService
         wanted: popupRoot.lyricsWanted
     }
 
     function updateLyricsSubscription() {
-        Lyrics.customPlayer = popupRoot.lyricsWanted ? popupRoot.targetPlayer : null;
+        if (popupRoot.lyricsService) {
+            popupRoot.lyricsService.customPlayer = popupRoot.lyricsWanted ? popupRoot.targetPlayer : null;
+        }
     }
 
     onLyricsWantedChanged: updateLyricsSubscription()
@@ -139,7 +144,9 @@ MusicEqualizerState {
 
     Component.onDestruction: {
         _destroyed = true;
-        Lyrics.customPlayer = null;
+        if (popupRoot.lyricsService) {
+            popupRoot.lyricsService.customPlayer = null;
+        }
     }
 
     Text {
@@ -391,12 +398,13 @@ MusicEqualizerState {
         }
     }
 
-    LyricsPicker {
+    SpicyLyricsPicker {
         id: lyricsPickerPopup
         targetScreen: (popupRoot.Window && popupRoot.Window.window) ? popupRoot.Window.window.screen : null
         onLyricsSelected: function(filePath, fileName) {
-            popupRoot.manualKey = Lyrics.currentTrackKey; // wave:
-            Lyrics.loadLocalLyricsFile(filePath);
+            if (popupRoot.lyricsService) {
+                popupRoot.lyricsService.loadLocalLyricsFile(filePath);
+            }
         }
     }
 
@@ -611,7 +619,7 @@ MusicEqualizerState {
                                 anchors.fill: parent
                                 active: popupRoot._lyricsLoaded
                                 sourceComponent: Component {
-                                    WaveLyricsView { // wave:
+                                    SpicyMusicLyricsTab {
                                         root: popupRoot
                                         plugin: popupRoot.plugin
                                     }

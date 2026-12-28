@@ -4,10 +4,9 @@ import qs.sdk
 Popup {
     id: root
 
-    // The shell calls this to play the closing animation
     function startExit(done) { music.startExit(done); }
 
-    WaveMusicPopup {
+    SpicyMusicPopup {
         id: music
         anchors.fill: parent
         visible: root.shown

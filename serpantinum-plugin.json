@@ -21,16 +21,17 @@
   "i18n": "i18n",
   "permissions": [
     "media",
-    "network"
+    "network",
+    "exec"
   ],
   "main": "Main.qml",
   "contributes": {
     "barModules": [
       {
-        "id": "wave",
+        "id": "spicy",
         "name": "@name",
         "icon": "󰝚",
-        "face": "BarWave.qml"
+        "face": "BarSpicy.qml"
       }
     ],
     "popups": [
@@ -50,33 +51,11 @@
         "default": true
       },
       {
-        "key": "bounce",
-        "type": "switch",
-        "label": "@bounce",
-        "description": "@bounce_desc",
-        "default": true
-      },
-      {
-        "key": "glow",
-        "type": "switch",
-        "label": "@glow",
-        "description": "@glow_desc",
-        "default": true
-      },
-      {
         "key": "blur",
         "type": "switch",
         "label": "@blur",
         "description": "@blur_desc",
-        "default": false
-      },
-      {
-        "key": "offset",
-        "type": "number",
-        "label": "@offset",
-        "default": 0,
-        "min": -5000,
-        "max": 5000
+        "default": true
       }
     ]
   }

@@ -7,11 +7,16 @@ PluginMain {
     id: root
 
     readonly property bool replaceBuiltin: plugin ? Boolean(plugin.setting("replaceBuiltin", true)) : true
+    readonly property alias lyricsService: sharedLyricsService
 
     property bool surfacePatched: false
     property bool pendingEvict: false
     property var _registryHolder: null
     property var _origMusicSurface: null
+
+    SpicyLyricsService {
+        id: sharedLyricsService
+    }
 
     function _ensureRegistry() {
         if (root._registryHolder) return root._registryHolder.surfaces();
@@ -38,33 +43,19 @@ PluginMain {
     function _dropMasterMusicCache() {
         let mw = Shell.ShellRouter ? Shell.ShellRouter.masterWindow : null;
         if (!mw) return;
-        try {
-            if (mw.targetActive === "music" || mw.currentActive === "music") {
-                mw.switchWidget("hidden", "");
-            }
-        } catch (e) {
-            if (plugin) plugin.log.warn("switchWidget unavailable: " + e);
+        if (mw.targetActive === "music" || mw.currentActive === "music") {
+            mw.switchWidget("hidden", "");
         }
-        // Only evict through masterWindow.evictWidgetCache() so StackView clears currentItem before destroying
-        try {
-            if (!mw.isVisible && !mw.isClosing && mw.currentActive === "hidden" && mw.targetActive === "hidden") {
-                root.pendingEvict = false;
-                if (typeof mw.evictWidgetCache === "function") {
-                    mw.evictWidgetCache();
-                }
-            } else {
-                root.pendingEvict = true;
+        if (!mw.isVisible && !mw.isClosing && mw.currentActive === "hidden" && mw.targetActive === "hidden") {
+            root.pendingEvict = false;
+            if (typeof mw.evictWidgetCache === "function") {
+                mw.evictWidgetCache();
             }
-        } catch (e) {
-            if (plugin) plugin.log.warn("evictWidgetCache unavailable: " + e);
+        } else {
             root.pendingEvict = true;
         }
-        try {
-            if (mw.componentCache && mw.componentCache["music"]) {
-                delete mw.componentCache["music"];
-            }
-        } catch (e) {
-            if (plugin) plugin.log.warn("componentCache cleanup failed: " + e);
+        if (mw.componentCache && mw.componentCache["music"]) {
+            delete mw.componentCache["music"];
         }
     }
 
@@ -87,7 +78,7 @@ PluginMain {
         if (!surfaces || !surfaces["music"]) return;
 
         let cur = surfaces["music"];
-        if (cur && !cur._waveLyrics) {
+        if (cur && !cur._spicyLyrics) {
             root._origMusicSurface = cur;
         }
 
@@ -95,8 +86,8 @@ PluginMain {
 
         let base = root._origMusicSurface || cur;
         surfaces["music"] = Object.assign({}, base, {
-            comp: plugin.dir + "WaveMusicPopup.qml",
-            _waveLyrics: true
+            comp: plugin.dir + "SpicyMusicPopup.qml",
+            _spicyLyrics: true
         });
 
         root.surfacePatched = true;
@@ -143,12 +134,7 @@ PluginMain {
 
     Connections {
         target: Shell.ShellRouter ? Shell.ShellRouter.masterWindow : null
-        // wave: stays enabled while an eviction is still pending even after
-        // surfacePatched flips back to false (plugin turned off / unloaded
-        // while the popup was open or mid-close), so the deferred cache
-        // cleanup below can still complete instead of leaving a stale
-        // WaveMusicPopup item cached under masterWindow.widgetCache["music"]
-        enabled: root.surfacePatched || root.pendingEvict
+        enabled: root.surfacePatched
 
         function onIsVisibleChanged() {
             let mw = Shell.ShellRouter ? Shell.ShellRouter.masterWindow : null;
@@ -186,12 +172,8 @@ PluginMain {
     function togglePlayer(scr, anchor) {
         if (!plugin) return;
         if (root.surfacePatched && Shell.ShellRouter) {
-            try {
-                Shell.ShellRouter.toggle("music", "", scr || null);
-                return;
-            } catch (e) {
-                plugin.log.warn("ShellRouter.toggle failed, falling back to own popup: " + e);
-            }
+            Shell.ShellRouter.toggle("music", "", scr || null);
+            return;
         }
         plugin.popups.toggle("player", anchor || null);
     }
@@ -199,12 +181,8 @@ PluginMain {
     function openPlayer(scr, anchor) {
         if (!plugin) return;
         if (root.surfacePatched && Shell.ShellRouter) {
-            try {
-                Shell.ShellRouter.open("music", "", scr || null);
-                return;
-            } catch (e) {
-                plugin.log.warn("ShellRouter.open failed, falling back to own popup: " + e);
-            }
+            Shell.ShellRouter.open("music", "", scr || null);
+            return;
         }
         plugin.popups.open("player", anchor || null);
     }
@@ -212,12 +190,8 @@ PluginMain {
     function closePlayer() {
         if (!plugin) return;
         if (root.surfacePatched && Shell.ShellRouter) {
-            try {
-                Shell.ShellRouter.close("music");
-                return;
-            } catch (e) {
-                plugin.log.warn("ShellRouter.close failed, falling back to own popup: " + e);
-            }
+            Shell.ShellRouter.close("music");
+            return;
         }
         plugin.popups.close("player");
     }
