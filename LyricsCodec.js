@@ -234,6 +234,7 @@ function parseQobuzify(payload, duration) {
         var lead = entry.Lead || entry;
         var syllables = Array.isArray(lead.Syllables) ? lead.Syllables : [];
         var words = [];
+        var prevPartOfWord = false;
         for (var j = 0; j < syllables.length; ++j) {
             var s = syllables[j];
             if (!s || typeof s.Text !== "string" || !s.Text) continue;
@@ -241,10 +242,9 @@ function parseQobuzify(payload, duration) {
             if (!isFinite(at) || !isFinite(to) || to < at) continue;
             var text = s.Text;
             var letter = {text: text, time: at, endTime: to};
-            // IsPartOfWord continues the previous word with the next timed
-            // syllable. Keep those syllable times as real letter timings so
-            // the renderer does not have to invent them.
-            if (words.length && s.IsPartOfWord) {
+            // IsPartOfWord marks that the following syllable continues the same
+            // word without a space, so join when the previous syllable had it.
+            if (words.length && prevPartOfWord) {
                 var previous = words[words.length - 1];
                 previous.text += text;
                 previous.endTime = to;
@@ -256,6 +256,7 @@ function parseQobuzify(payload, duration) {
                 }
                 words.push({text: text, time: at, endTime: to, letters: [letter]});
             }
+            prevPartOfWord = Boolean(s.IsPartOfWord);
         }
         if (!words.length) continue;
         var lineText = words.map(function(w) { return w.text; }).join("").trim();

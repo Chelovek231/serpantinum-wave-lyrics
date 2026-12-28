@@ -17,6 +17,7 @@ MusicEqualizerState {
     property bool _eqLoaded: false
     property bool _audioLoaded: false
     property bool _lyricsLoaded: false
+    property bool _evictOnHide: false
 
     function _ensureActiveTabLoaded() {
         let idx = bottomSectionSwitch ? bottomSectionSwitch.currentIndex : 0;
@@ -119,6 +120,15 @@ MusicEqualizerState {
             }
             if (popupRoot.eqData && popupRoot.eqData.pending) {
                 popupRoot.restoreLastSavedEqualizer();
+            }
+            if (popupRoot._evictOnHide) {
+                popupRoot._evictOnHide = false;
+                Qt.callLater(function() {
+                    let mw = ShellRouter ? ShellRouter.masterWindow : null;
+                    if (mw && !mw.isVisible && !mw.isClosing && mw.currentActive === "hidden" && typeof mw.evictWidgetCache === "function") {
+                        mw.evictWidgetCache();
+                    }
+                });
             }
         }
     }
@@ -563,7 +573,7 @@ MusicEqualizerState {
                             Loader {
                                 id: eqViewLoader
                                 anchors.fill: parent
-                                active: popupRoot._eqLoaded
+                                active: popupRoot.active && popupRoot._eqLoaded
                                 sourceComponent: Component {
                                     MusicEqView {
                                         root: popupRoot
@@ -592,7 +602,7 @@ MusicEqualizerState {
                             Loader {
                                 id: audioViewLoader
                                 anchors.fill: parent
-                                active: popupRoot._audioLoaded
+                                active: popupRoot.active && popupRoot._audioLoaded
                                 sourceComponent: Component {
                                     MusicAudioView {
                                         root: popupRoot
@@ -618,7 +628,7 @@ MusicEqualizerState {
                             Loader {
                                 id: lyricsViewLoader
                                 anchors.fill: parent
-                                active: popupRoot._lyricsLoaded
+                                active: popupRoot.active && popupRoot._lyricsLoaded
                                 sourceComponent: Component {
                                     SpicyMusicLyricsTab {
                                         root: popupRoot

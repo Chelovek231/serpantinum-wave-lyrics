@@ -54,6 +54,10 @@ PluginMain {
             }
         } else {
             root.pendingEvict = true;
+            // Survive plugin unload/disable while the popup is still playing its exit animation
+            if (mw.widgetCache && mw.widgetCache["music"] && mw.widgetCache["music"]._evictOnHide !== undefined) {
+                mw.widgetCache["music"]._evictOnHide = true;
+            }
         }
         if (mw.componentCache && mw.componentCache["music"]) {
             delete mw.componentCache["music"];
