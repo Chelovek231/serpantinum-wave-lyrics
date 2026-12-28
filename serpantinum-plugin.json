@@ -51,6 +51,51 @@
         "default": true
       },
       {
+        "key": "preferredProvider",
+        "type": "select",
+        "label": "@preferred_provider",
+        "description": "@preferred_provider_desc",
+        "default": "auto",
+        "options": [
+          {
+            "value": "auto",
+            "label": "@provider_auto"
+          },
+          {
+            "value": "Qobuzify",
+            "label": "Qobuzify"
+          },
+          {
+            "value": "LyricsPlus",
+            "label": "LyricsPlus"
+          },
+          {
+            "value": "AMLL",
+            "label": "AMLL"
+          },
+          {
+            "value": "NetEase",
+            "label": "NetEase"
+          },
+          {
+            "value": "lrc.red",
+            "label": "lrc.red"
+          },
+          {
+            "value": "LRCLIB",
+            "label": "LRCLIB"
+          },
+          {
+            "value": "QQ Music",
+            "label": "QQ Music"
+          },
+          {
+            "value": "KuWo",
+            "label": "KuWo"
+          }
+        ]
+      },
+      {
         "key": "blur",
         "type": "switch",
         "label": "@blur",

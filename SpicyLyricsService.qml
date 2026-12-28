@@ -12,9 +12,17 @@ Item {
     visible: false
 
     property var plugin: null
+    readonly property var _pluginSettings: plugin ? plugin.settings : null
     readonly property bool hasMediaPerm: !plugin || !plugin.permissions || plugin.permissions.has("media")
     readonly property bool hasNetworkPerm: !plugin || !plugin.permissions || plugin.permissions.has("network")
     readonly property bool hasExecPerm: !plugin || !plugin.permissions || plugin.permissions.has("exec")
+    readonly property string preferredProvider: {
+        let s = _pluginSettings;
+        if (s && s.preferredProvider !== undefined && s.preferredProvider !== null && String(s.preferredProvider) !== "") {
+            return String(s.preferredProvider);
+        }
+        return plugin ? String(plugin.setting("preferredProvider", "auto") || "auto") : "auto";
+    }
 
     property int subscribers: 0
     property var customPlayer: null
@@ -62,6 +70,11 @@ Item {
     property string qobuzifyBaseUrl: "https://api.qobuzify.app/v2"
     property string amllBaseUrl: "https://api.amll.dev/v1"
     property string lrcRedBaseUrl: "https://lrc.red"
+    property string lyricsPlusBaseUrl: "https://lyricsplus.binimum.org/v2/lyrics/get"
+    property string qqMusicBaseUrl: "https://c.y.qq.com"
+    property string qqMusicApiUrl: "https://u.y.qq.com/cgi-bin/musicu.fcg"
+    property string kuwoSearchBaseUrl: "https://search.kuwo.cn"
+    property string kuwoLyricBaseUrl: "https://m.kuwo.cn"
     property var requestFactory: function () {
         return new XMLHttpRequest();
     }
@@ -194,12 +207,26 @@ Item {
             loading = false;
         }
     }
+    onPreferredProviderChanged: {
+        if (source.indexOf("Local") === 0)
+            return;
+        cancelRequests();
+        displayedKey = "";
+        lyrics = [];
+        source = "";
+        loading = false;
+        lastAttempt = 0;
+        if (subscribers > 0 && currentTrackKey) {
+            triggerSearch();
+        }
+    }
     Component.onDestruction: cancelRequests()
 
     function cancelRequests() {
         generation++;
         activeSession = null;
         deadline.stop();
+        preferredGraceTimer.stop();
         let old = requests;
         requests = [];
         for (let i = 0; i < old.length; ++i) {
@@ -226,7 +253,10 @@ Item {
         if (subscribers <= 0 || !currentTrackKey)
             return;
         if (hasLyrics) {
-            if (automaticLookupEnabled && quality(lyrics) < 3 && source.indexOf("Local") !== 0 && !activeSession)
+            let needsUpgrade = preferredProvider !== "auto"
+                    ? (source !== preferredProvider)
+                    : (quality(lyrics) < 3);
+            if (automaticLookupEnabled && needsUpgrade && source.indexOf("Local") !== 0 && !activeSession && Date.now() - lastAttempt >= 30000)
                 searchDelay.restart();
             return;
         }
@@ -240,20 +270,45 @@ Item {
         onTriggered: root.beginSearch()
     }
     Timer {
+        id: preferredGraceTimer
+        interval: 3500
+        onTriggered: {
+            let session = root.activeSession;
+            if (!session || !root.valid(session))
+                return;
+            session.graceExpired = true;
+            if (session.bestFallback && !session.provider) {
+                let fb = session.bestFallback;
+                session.bestFallback = null;
+                root._applyWinningResult(session, fb.lines, fb.provider, fb.mode, fb.rank, fb.score);
+            }
+        }
+    }
+    Timer {
         id: deadline
         interval: 12000
         onTriggered: {
+            let session = root.activeSession;
+            if (session && session.bestFallback && !session.provider) {
+                let fb = session.bestFallback;
+                session.bestFallback = null;
+                root._applyWinningResult(session, fb.lines, fb.provider, fb.mode, fb.rank, fb.score);
+            }
             root.cancelRequests();
             root.loading = false;
         }
     }
+    function _cacheKey(key) {
+        return preferredProvider === "auto" ? key : (preferredProvider + "\u0000" + key);
+    }
     function remember(key, lines, provider, score) {
-        memoryCache[key] = {
+        let mk = _cacheKey(key);
+        memoryCache[mk] = {
             lines: lines,
             source: provider,
             selectionScore: score
         };
-        cacheOrder = cacheOrder.filter(k => k !== key).concat([key]);
+        cacheOrder = cacheOrder.filter(k => k !== mk).concat([mk]);
         while (cacheOrder.length > 48) {
             let oldest = cacheOrder[0];
             cacheOrder = cacheOrder.slice(1);
@@ -261,7 +316,8 @@ Item {
         }
     }
     function cachePath(key) {
-        return Caching.getCacheDir("lyrics") + "/spicy-v1-" + Qt.md5(key) + ".json";
+        let pref = preferredProvider === "auto" ? "" : (preferredProvider.replace(/[^A-Za-z0-9_-]/g, "") + "-");
+        return Caching.getCacheDir("lyrics") + "/spicy-v1-" + pref + Qt.md5(key) + ".json";
     }
     function quality(lines) {
         return lines.some(x => x.words.length) ? 3 : lines.some(x => !x.static) ? 2 : 1;
@@ -276,16 +332,47 @@ Item {
             return 1000;
         case "Qobuzify":
             return 100;
+        case "LyricsPlus":
+            return 95;
         case "AMLL":
             return 90;
         case "NetEase":
             return 80;
         case "lrc.red":
             return 70;
+        case "QQ Music":
+            return 65;
         case "LRCLIB":
             return 60;
+        case "KuWo":
+            return 55;
         default:
             return 50;
+        }
+    }
+    function _applyWinningResult(session, lines, provider, mode, rank, score) {
+        session.quality = mode;
+        session.providerRank = rank;
+        session.candidateScore = score;
+        session.provider = provider;
+        lyrics = lines;
+        source = provider;
+        loading = false;
+        let pref = session.preferred || "auto";
+        if (pref !== "auto" && provider === pref)
+            preferredGraceTimer.stop();
+        // Never poison the preferred provider's cache with a temporary fallback result.
+        let isPreferredFallback = pref !== "auto" && provider !== pref && provider.indexOf("Local") !== 0;
+        if (!isPreferredFallback) {
+            remember(session.key, lines, provider, score);
+            cacheWriter.path = cachePath(session.key);
+            cacheWriter.save({
+                version: 1,
+                key: session.key,
+                source: provider,
+                selectionScore: score,
+                lines: lines
+            });
         }
     }
     function offer(session, input, provider, details) {
@@ -297,9 +384,31 @@ Item {
         let mode = quality(lines);
         let rank = providerRank(provider);
         let score = Codec.candidateScore(lines, details, rank, duration);
-        // Quality still comes first. Among equal-quality candidates the
-        // composite score decides; rank alone only settles close results.
-        let accepted = mode > session.quality || (mode === session.quality && score > session.candidateScore + .5);
+        let pref = session.preferred || "auto";
+        let isPref = pref !== "auto" && provider === pref;
+        let prevIsPref = pref !== "auto" && session.provider === pref;
+
+        if (session.provider === "Local" || session.provider === "Local TTML")
+            return false;
+
+        // If user picked a specific preferred provider and it is still in flight
+        // (within the grace window), hold non-preferred results as fallbacks.
+        if (pref !== "auto" && !isPref && !session.done[pref] && !session.graceExpired && !prevIsPref) {
+            let fb = session.bestFallback;
+            if (!fb || mode > fb.mode || (mode === fb.mode && score > fb.score + .5)) {
+                session.bestFallback = { lines: lines, provider: provider, mode: mode, rank: rank, score: score };
+            }
+            return false;
+        }
+
+        let accepted = false;
+        if (isPref && mode >= 1) {
+            accepted = !prevIsPref || mode > session.quality || (mode === session.quality && score > session.candidateScore + .5);
+        } else if (prevIsPref && session.quality >= 1) {
+            accepted = false;
+        } else {
+            accepted = mode > session.quality || (mode === session.quality && score > session.candidateScore + .5);
+        }
         let nextDiagnostics = Object.assign({}, providerDiagnostics);
         let previous = session.provider ? nextDiagnostics[session.provider] : null;
         if (accepted && previous && provider !== session.provider)
@@ -314,22 +423,7 @@ Item {
         providerDiagnostics = nextDiagnostics;
         if (!accepted)
             return false;
-        session.quality = mode;
-        session.providerRank = rank;
-        session.candidateScore = score;
-        session.provider = provider;
-        lyrics = lines;
-        source = provider;
-        loading = false;
-        remember(session.key, lines, provider, score);
-        cacheWriter.path = cachePath(session.key);
-        cacheWriter.save({
-            version: 1,
-            key: session.key,
-            source: provider,
-            selectionScore: score,
-            lines: lines
-        });
+        _applyWinningResult(session, lines, provider, mode, rank, score);
         return true;
     }
     function beginSearch() {
@@ -342,6 +436,7 @@ Item {
         let session = {
             generation: generation,
             key: currentTrackKey,
+            preferred: preferredProvider,
             title: Match.cleanString(trackTitle),
             artist: Match.cleanString(trackArtist),
             album: String(player.trackAlbum || ""),
@@ -352,14 +447,16 @@ Item {
             providerRank: 0,
             candidateScore: 0,
             provider: "",
+            bestFallback: null,
+            graceExpired: false,
             started: {},
             done: {}
         };
         activeSession = session;
         providerDiagnostics = ({});
         loading = automaticLookupEnabled;
-        let saved = memoryCache[session.key];
-        if (saved) {
+        let saved = memoryCache[_cacheKey(session.key)];
+        if (saved && (session.preferred === "auto" || saved.source === session.preferred || String(saved.source || "").indexOf("Local") === 0)) {
             lyrics = saved.lines;
             source = saved.source;
             session.quality = quality(saved.lines);
@@ -369,7 +466,8 @@ Item {
                     ? saved.selectionScore
                     : Codec.candidateScore(saved.lines, null, session.providerRank, duration);
             loading = false;
-            if (automaticLookupEnabled && session.quality < 3 && source.indexOf("Local") !== 0) {
+            let needsUpgrade = session.preferred === "auto" && session.quality < 3 && source.indexOf("Local") !== 0;
+            if (automaticLookupEnabled && needsUpgrade) {
                 deadline.restart();
                 fetchProviders(session);
             }
@@ -391,17 +489,28 @@ Item {
         if (!hasNetworkPerm) {
             loading = false;
             deadline.stop();
+            preferredGraceTimer.stop();
             return;
         }
+        if (session.preferred !== "auto")
+            preferredGraceTimer.restart();
+        else
+            preferredGraceTimer.stop();
         // Request order follows provider priority, so the most trusted feed is
         // already in flight while lower-ranked fallbacks are still queued.
         let jobs = [
             ["Qobuzify", s => fetchQobuzify(s)],
+            ["LyricsPlus", s => fetchLyricsPlus(s)],
             ["AMLL", s => fetchAmll(s)],
             ["NetEase", s => fetchNetEase(s, false)],
             ["lrc.red", s => fetchLrcRed(s)],
-            ["LRCLIB", s => fetchLrclib(s)]
+            ["LRCLIB", s => fetchLrclib(s)],
+            ["QQ Music", s => fetchQQMusic(s)],
+            ["KuWo", s => fetchKuWo(s)]
         ];
+        if (session.preferred !== "auto") {
+            jobs.sort((a, b) => (a[0] === session.preferred ? -1 : b[0] === session.preferred ? 1 : 0));
+        }
         session.started = ({});
         session.done = ({});
         for (let i = 0; i < jobs.length; ++i) {
@@ -413,12 +522,22 @@ Item {
         if (!valid(session))
             return;
         session.done[provider] = true;
+        // If the preferred provider finished without returning lyrics, promote the best held fallback right away
+        if (session.preferred !== "auto" && provider === session.preferred) {
+            preferredGraceTimer.stop();
+            if (session.provider !== session.preferred && session.bestFallback) {
+                let fb = session.bestFallback;
+                session.bestFallback = null;
+                _applyWinningResult(session, fb.lines, fb.provider, fb.mode, fb.rank, fb.score);
+            }
+        }
         let names = Object.keys(session.started);
         for (let i = 0; i < names.length; ++i)
             if (!session.done[names[i]])
                 return;
         loading = false;
         deadline.stop();
+        preferredGraceTimer.stop();
     }
     function diagnose(session, provider, details) {
         if (!valid(session))
@@ -436,7 +555,7 @@ Item {
         if (url.indexOf(neteaseBaseUrl) === 0)
             xhr.setRequestHeader("Referer", "https://music.163.com");
         if (options.body)
-            xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+            xhr.setRequestHeader("Content-Type", options.contentType || "application/x-www-form-urlencoded");
         if (options.headers) {
             for (let name in options.headers)
                 xhr.setRequestHeader(name, options.headers[name]);
@@ -542,7 +661,8 @@ Item {
             lines: lines.length,
             wordLines: lines.filter(x => x.words.length > 0).length
         });
-        return offer(session, lines, "LRCLIB", {match: match});
+        offer(session, lines, "LRCLIB", {match: match});
+        return true;
     }
     function fetchLrclib(session) {
         let params = "track_name=" + encodeURIComponent(session.title) + "&artist_name=" + encodeURIComponent(session.artist);
@@ -692,6 +812,106 @@ Item {
             }, {text: true, headers: client});
         }, {headers: client});
     }
+    function fetchLyricsPlus(session) {
+        let url = lyricsPlusBaseUrl
+            + "?title=" + encodeURIComponent(session.title)
+            + "&artist=" + encodeURIComponent(session.artist)
+            + "&source=apple,lyricsplus,musixmatch-word,musixmatch,spotify";
+        if (session.durationSec > 0)
+            url += "&duration=" + Math.round(session.durationSec);
+        request(session, url, function (data, status) {
+            let lines = data ? Codec.parseLyricsPlus(data, duration) : [];
+            let match = Match.MIN_ACCEPT_SCORE + 12;
+            if (data && data.metadata) {
+                let metaDur = Number(data.metadata.duration || 0);
+                if (metaDur > 1000) metaDur = metaDur / 1000;
+                if (data.metadata.title || data.metadata.artist) {
+                    match = Match.scoreCandidateMatch(
+                        data.metadata.title || session.title,
+                        data.metadata.artist || session.artist,
+                        metaDur,
+                        data.metadata.album || "",
+                        session
+                    );
+                }
+            }
+            diagnose(session, "LyricsPlus", {
+                stage: "lyrics",
+                httpStatus: status,
+                match: match,
+                mode: !lines.length ? "none" : quality(lines) === 3 ? "word" : "line",
+                lines: lines.length,
+                wordLines: lines.filter(x => x.words.length > 0).length
+            });
+            if (lines.length && match >= Match.MIN_ACCEPT_SCORE)
+                offer(session, lines, "LyricsPlus", {match: match});
+            finish(session, "LyricsPlus");
+        });
+    }
+    function fetchQQMusic(session) {
+        let query = (session.artist + " " + session.title).trim();
+        let url = qqMusicBaseUrl + "/soso/fcgi-bin/client_search_cp?w=" + encodeURIComponent(query) + "&format=json&n=8";
+        request(session, url, function (data, status) {
+            let list = (data && data.data && data.data.song && Array.isArray(data.data.song.list)) ? data.data.song.list : [];
+            let picked = Match.pickBestQQSong(list, session);
+            if (!picked) {
+                diagnose(session, "QQ Music", {stage: "search", httpStatus: status, matched: false});
+                finish(session, "QQ Music");
+                return;
+            }
+            let payload = JSON.stringify({
+                comm: {ct: 24, cv: 0},
+                req_0: {
+                    module: "music.musichallSong.PlayLyricInfo",
+                    method: "GetPlayLyricInfo",
+                    param: {songMID: picked.song.songmid, lyric: 1, trans: 0, roma: 0, qrc: 0, crypt: 0}
+                }
+            });
+            request(session, qqMusicApiUrl, function (doc, st) {
+                let raw = (doc && doc.req_0 && doc.req_0.data && doc.req_0.data.lyric) ? doc.req_0.data.lyric : "";
+                let lines = raw ? Codec.parseQQ(raw, duration) : [];
+                diagnose(session, "QQ Music", {
+                    stage: "lrc",
+                    httpStatus: st,
+                    match: picked.score,
+                    mode: !lines.length ? "none" : quality(lines) === 3 ? "word" : "line",
+                    lines: lines.length,
+                    wordLines: lines.filter(x => x.words.length > 0).length
+                });
+                if (lines.length)
+                    offer(session, lines, "QQ Music", {match: picked.score});
+                finish(session, "QQ Music");
+            }, {method: "POST", body: payload, contentType: "application/json"});
+        });
+    }
+    function fetchKuWo(session) {
+        let query = (session.artist + " " + session.title).trim();
+        let url = kuwoSearchBaseUrl + "/r.s?all=" + encodeURIComponent(query) + "&ft=music&rformat=json&encoding=utf8&rn=8&pn=0";
+        request(session, url, function (rawText, status) {
+            let picked = Match.pickBestKuWoSong(rawText, session);
+            if (!picked) {
+                diagnose(session, "KuWo", {stage: "search", httpStatus: status, matched: false});
+                finish(session, "KuWo");
+                return;
+            }
+            let lyricUrl = kuwoLyricBaseUrl + "/newh5/singles/songinfoandlrc?musicId=" + encodeURIComponent(picked.song.id);
+            request(session, lyricUrl, function (doc, st) {
+                let lrclist = (doc && doc.data && Array.isArray(doc.data.lrclist)) ? doc.data.lrclist : [];
+                let lines = Codec.parseKuWo(lrclist, duration);
+                diagnose(session, "KuWo", {
+                    stage: "lrc",
+                    httpStatus: st,
+                    match: picked.score,
+                    mode: !lines.length ? "none" : quality(lines) === 3 ? "word" : "line",
+                    lines: lines.length,
+                    wordLines: lines.filter(x => x.words.length > 0).length
+                });
+                if (lines.length)
+                    offer(session, lines, "KuWo", {match: picked.score});
+                finish(session, "KuWo");
+            });
+        }, {text: true});
+    }
     Component {
         id: cacheReader
         FileView {
@@ -708,10 +928,12 @@ Item {
                 } catch (e) {}
                 if (session && generationToken === session.generation && root.valid(session)) {
                     if (data && data.version === 1 && data.key === session.key && Array.isArray(data.lines)) {
-                        let lines = root.normalizeLyrics(data.lines);
+                        let cachedSource = data.source || "Cache";
+                        let matchesPreferred = session.preferred === "auto" || cachedSource === session.preferred || cachedSource.indexOf("Local") === 0;
+                        let lines = matchesPreferred ? root.normalizeLyrics(data.lines) : [];
                         if (lines.length) {
                             root.lyrics = lines;
-                            root.source = data.source || "Cache";
+                            root.source = cachedSource;
                             session.quality = root.quality(lines);
                             session.providerRank = root.providerRank(root.source);
                             session.provider = root.source;
@@ -720,7 +942,8 @@ Item {
                                     : Codec.candidateScore(lines, null, session.providerRank, duration);
                             root.loading = false;
                             root.remember(session.key, lines, root.source, session.candidateScore);
-                            if (session.quality < 3 && root.source.indexOf("Local") !== 0)
+                            let needsUpgrade = session.preferred === "auto" && session.quality < 3 && root.source.indexOf("Local") !== 0;
+                            if (needsUpgrade)
                                 root.fetchProviders(session);
                             else
                                 deadline.stop();

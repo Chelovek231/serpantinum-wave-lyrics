@@ -215,6 +215,62 @@ function pickBestAmllItem(items, session) {
     return best && bestScore >= MIN_ACCEPT_SCORE ? best : null;
 }
 
+function pickBestQQSong(songs, session) {
+    if (!Array.isArray(songs) || songs.length === 0) return null;
+    var best = null, bestScore = -999;
+    for (var i = 0; i < songs.length; i++) {
+        var s = songs[i];
+        if (!s || !s.songmid) continue;
+        var artist = (Array.isArray(s.singer) && s.singer.length > 0 && s.singer[0].name) ? s.singer[0].name : "";
+        var score = scoreCandidateMatch(s.songname || "", artist, Number(s.interval) || 0, s.albumname || "", session);
+        if (score > bestScore) {
+            bestScore = score;
+            best = s;
+        }
+    }
+    return best && bestScore >= MIN_ACCEPT_SCORE ? { song: best, score: bestScore } : null;
+}
+
+function _decodeKuWoField(str) {
+    return String(str || "")
+        .replace(/&nbsp;/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&apos;/g, "'")
+        .replace(/&quot;/g, "\"")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/\\+u0026/gi, "&")
+        .trim();
+}
+
+function pickBestKuWoSong(rawText, session) {
+    if (typeof rawText !== "string") return null;
+    var arrStart = rawText.indexOf("abslist");
+    if (arrStart < 0) return null;
+    var chunks = rawText.slice(arrStart).split("'AARTIST':");
+    var best = null, bestScore = -999;
+
+    for (var i = 1; i < chunks.length; i++) {
+        var block = chunks[i];
+        var mId = block.match(/'MUSICRID':'MUSIC_(\d+)'/);
+        if (!mId) continue;
+        var mName = block.match(/'NAME':'([^']*)'/);
+        var mArtist = block.match(/'ARTIST':'([^']*)'/);
+        var mAlbum = block.match(/'ALBUM':'([^']*)'/);
+        var mDur = block.match(/'DURATION':'(\d+)'/);
+        var name = _decodeKuWoField(mName ? mName[1] : "");
+        var artist = _decodeKuWoField(mArtist ? mArtist[1] : "");
+        var album = _decodeKuWoField(mAlbum ? mAlbum[1] : "");
+        var dur = mDur ? Number(mDur[1]) : 0;
+        var score = scoreCandidateMatch(name, artist, dur, album, session);
+        if (score > bestScore) {
+            bestScore = score;
+            best = { id: mId[1], name: name, artist: artist, album: album, duration: dur };
+        }
+    }
+    return best && bestScore >= MIN_ACCEPT_SCORE ? { song: best, score: bestScore } : null;
+}
+
 function buildLrclibSearchQueries(session) {
     var queries = [
         ((session.artist || "") + " " + (session.title || "")).trim(),

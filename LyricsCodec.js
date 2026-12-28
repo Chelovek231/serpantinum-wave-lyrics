@@ -350,6 +350,143 @@ function parseLyricsfile(raw, duration) {
     return timedWords ? normalize(result, duration) : [];
 }
 
+// LyricsPlus / KPoe JSON: supports both Word-synced (syllabus[]) and Line-synced entries.
+function parseLyricsPlus(payload, duration) {
+    if (!payload || !Array.isArray(payload.lyrics) || !payload.lyrics.length) return [];
+    var result = [];
+    for (var i = 0; i < payload.lyrics.length; ++i) {
+        var item = payload.lyrics[i];
+        if (!item) continue;
+        var lineStart = Number(item.time) / 1000;
+        var lineDur = Number(item.duration) / 1000;
+        if (!finite(lineStart)) continue;
+        var lineEnd = (finite(lineDur) && lineDur > 0) ? (lineStart + lineDur) : null;
+        var singer = (item.element && item.element.singer) ? String(item.element.singer) : "";
+        var syls = Array.isArray(item.syllabus) ? item.syllabus : [];
+
+        if (syls.length) {
+            var mainWords = [], bgWords = [];
+            for (var j = 0; j < syls.length; ++j) {
+                var s = syls[j];
+                if (!s || typeof s.text !== "string") continue;
+                var b = Number(s.time) / 1000;
+                var d = Number(s.duration) / 1000;
+                if (!finite(b)) continue;
+                var nextS = syls[j + 1];
+                var e = (finite(d) && d > 0) ? (b + d) : (nextS && finite(Number(nextS.time)) ? Number(nextS.time) / 1000 : b + 0.25);
+                if (e <= b) e = b + 0.02;
+                var isBg = s.isBackground === true;
+                var target = isBg ? bgWords : mainWords;
+                var text = s.text;
+                if (isBg) text = text.replace(/^[()（）]+|[()（）]+$/g, "");
+                if (!text) continue;
+                target.push({text: text, time: b, endTime: e});
+            }
+            if (mainWords.length) {
+                var mText = mainWords.map(function(w) { return w.text; }).join("").trim();
+                if (mText) {
+                    result.push({
+                        time: Math.min(lineStart, mainWords[0].time),
+                        endTime: lineEnd !== null ? Math.max(lineEnd, mainWords[mainWords.length - 1].endTime) : mainWords[mainWords.length - 1].endTime,
+                        text: mText,
+                        words: mainWords,
+                        background: false,
+                        agent: singer
+                    });
+                }
+            }
+            if (bgWords.length) {
+                var bText = bgWords.map(function(w) { return w.text; }).join("").trim();
+                if (bText) {
+                    result.push({
+                        time: bgWords[0].time,
+                        endTime: bgWords[bgWords.length - 1].endTime,
+                        text: bText,
+                        words: bgWords,
+                        background: true,
+                        agent: singer
+                    });
+                }
+            }
+        } else if (typeof item.text === "string" && item.text.trim()) {
+            result.push({
+                time: lineStart,
+                endTime: lineEnd,
+                text: item.text.trim(),
+                words: [],
+                background: false,
+                agent: singer
+            });
+        }
+    }
+    return normalize(result, duration);
+}
+
+// Pure-JS UTF-8 decoder for QQ Music's packed lyric payloads.
+function unpackQqText(encoded) {
+    if (typeof encoded !== "string" || !encoded) return "";
+    var clean = encoded.replace(/[^A-Za-z0-9+/=]/g, "");
+    if (!clean.length) return "";
+    var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var bytes = [];
+    for (var i = 0; i < clean.length; i += 4) {
+        var c1 = alphabet.indexOf(clean.charAt(i));
+        var c2 = alphabet.indexOf(clean.charAt(i + 1));
+        var p3 = clean.charAt(i + 2);
+        var p4 = clean.charAt(i + 3);
+        var c3 = p3 === "=" || p3 === "" ? -1 : alphabet.indexOf(p3);
+        var c4 = p4 === "=" || p4 === "" ? -1 : alphabet.indexOf(p4);
+        if (c1 < 0 || c2 < 0) break;
+        bytes.push((c1 << 2) | (c2 >> 4));
+        if (c3 >= 0) {
+            bytes.push(((c2 & 15) << 4) | (c3 >> 2));
+            if (c4 >= 0) bytes.push(((c3 & 3) << 6) | c4);
+        }
+    }
+    var out = "";
+    for (var j = 0; j < bytes.length; ) {
+        var b0 = bytes[j++];
+        if (b0 < 0x80) {
+            out += String.fromCharCode(b0);
+        } else if ((b0 & 0xe0) === 0xc0 && j < bytes.length) {
+            var b1 = bytes[j++];
+            out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
+        } else if ((b0 & 0xf0) === 0xe0 && j + 1 < bytes.length) {
+            var b1e = bytes[j++], b2e = bytes[j++];
+            out += String.fromCharCode(((b0 & 0x0f) << 12) | ((b1e & 0x3f) << 6) | (b2e & 0x3f));
+        } else if ((b0 & 0xf8) === 0xf0 && j + 2 < bytes.length) {
+            var b1f = bytes[j++], b2f = bytes[j++], b3f = bytes[j++];
+            var cp = (((b0 & 0x07) << 18) | ((b1f & 0x3f) << 12) | ((b2f & 0x3f) << 6) | (b3f & 0x3f)) - 0x10000;
+            out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+        }
+    }
+    return out;
+}
+
+// QQ Music returns LRC (packed UTF-8 from u.y.qq.com or raw text) with HTML entities (e.g. &#58;, &apos;).
+function parseQQ(rawLrc, duration) {
+    if (typeof rawLrc !== "string" || !rawLrc.trim()) return [];
+    var text = rawLrc.trim();
+    if (text.indexOf("[") < 0) text = unpackQqText(text);
+    if (!text.trim()) return [];
+    return parse(decodeEntities(text), duration);
+}
+
+// KuWo returns an array of { time: "12.34", lineLyric: "..." } objects (line-synced).
+function parseKuWo(lrclist, duration) {
+    if (!Array.isArray(lrclist) || !lrclist.length) return [];
+    var result = [];
+    for (var i = 0; i < lrclist.length; ++i) {
+        var row = lrclist[i];
+        if (!row || typeof row.lineLyric !== "string") continue;
+        var t = Number(row.time);
+        var text = decodeEntities(row.lineLyric).replace(/&nbsp;/g, " ").trim();
+        if (!finite(t) || !text) continue;
+        result.push({time: t, endTime: null, text: text, words: []});
+    }
+    return normalize(result, duration);
+}
+
 // Selection score for a provider result. Match quality and timing coverage
 // dominate; provider rank is only a small prior used to break close ties.
 // Callers that cannot supply details fall back to the rank itself, preserving

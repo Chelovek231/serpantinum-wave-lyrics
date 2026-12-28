@@ -43,6 +43,8 @@ Item {
     property var fragments: []
     property bool layoutReady: false
     property bool layoutQueued: false
+    property bool _alive: true
+    Component.onDestruction: _alive = false
     function wordAt(index) {
         for (let i = 0; i < wordFragments.count; ++i) {
             let item = wordFragments.itemAt(i);
@@ -67,6 +69,8 @@ Item {
             return;
         layoutQueued = true;
         Qt.callLater(function () {
+            if (!root || !root._alive)
+                return;
             layoutQueued = false;
             relayout();
         });
@@ -231,7 +235,7 @@ Item {
                     required property int index
                     readonly property real start: root.line.time + (root.line.endTime - root.line.time) * index / 3
                     readonly property real end: root.line.time + (root.line.endTime - root.line.time) * (index + 1) / 3
-                    readonly property real p: Motion.progress(root.service.currentPosition, start, end)
+                    readonly property real p: root.service ? Motion.progress(root.service.currentPosition, start, end) : 0
                     readonly property var dotSample: Motion.sample(p, "dot")
                     width: root.fontSize * .3
                     height: width
