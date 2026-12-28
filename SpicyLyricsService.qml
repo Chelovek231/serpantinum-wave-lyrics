@@ -109,6 +109,10 @@ Item {
         subscribers = Math.max(0, subscribers - 1);
         if (!subscribers) {
             searchDelay.stop();
+            if (activeSession) {
+                _searchedCurrentTrack = false;
+                lastAttempt = 0;
+            }
             cancelRequests();
             loading = false;
         }
@@ -273,9 +277,14 @@ Item {
 
     onHasNetworkPermChanged: {
         if (!hasNetworkPerm) {
+            if (activeSession) {
+                _searchedCurrentTrack = false;
+                lastAttempt = 0;
+            }
             cancelRequests();
             loading = false;
         } else if (subscribers > 0 && currentTrackKey) {
+            _searchedCurrentTrack = false;
             lastAttempt = 0;
             triggerSearch();
         }
@@ -382,6 +391,8 @@ Item {
             }
             root.cancelRequests();
             root.loading = false;
+            if (!root.hasLyrics)
+                root._searchedCurrentTrack = false;
             if (root._pendingDurationRetry)
                 root._maybeRetryWithSettledDuration();
         }
@@ -628,6 +639,8 @@ Item {
         deadline.stop();
         preferredGraceTimer.stop();
         activeSession = null;
+        if (!hasLyrics)
+            _searchedCurrentTrack = false;
         if (_pendingDurationRetry)
             _maybeRetryWithSettledDuration();
     }
