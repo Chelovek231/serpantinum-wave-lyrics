@@ -11,9 +11,14 @@ Item {
     id: root
     visible: false
 
+    property var plugin: null
+    readonly property bool hasMediaPerm: !plugin || !plugin.permissions || plugin.permissions.has("media")
+    readonly property bool hasNetworkPerm: !plugin || !plugin.permissions || plugin.permissions.has("network")
+    readonly property bool hasExecPerm: !plugin || !plugin.permissions || plugin.permissions.has("exec")
+
     property int subscribers: 0
     property var customPlayer: null
-    readonly property var player: customPlayer || MprisController.activePlayer
+    readonly property var player: hasMediaPerm ? (customPlayer || MprisController.activePlayer) : null
     readonly property bool isMediaActive: !!player && trackTitle !== "" && player.playbackState !== MprisPlaybackState.Stopped
     readonly property string trackTitle: player ? String(player.trackTitle || "") : ""
     readonly property string trackArtist: player ? String(player.trackArtist || "") : ""
@@ -172,6 +177,25 @@ Item {
         triggerSearch();
     }
 
+    onHasNetworkPermChanged: {
+        if (!hasNetworkPerm) {
+            cancelRequests();
+            loading = false;
+        } else if (subscribers > 0 && currentTrackKey) {
+            lastAttempt = 0;
+            triggerSearch();
+        }
+    }
+    onHasMediaPermChanged: {
+        if (!hasMediaPerm) {
+            cancelRequests();
+            lyrics = [];
+            source = "";
+            loading = false;
+        }
+    }
+    Component.onDestruction: cancelRequests()
+
     function cancelRequests() {
         generation++;
         activeSession = null;
@@ -288,7 +312,6 @@ Item {
             own.match = details.match;
         nextDiagnostics[provider] = own;
         providerDiagnostics = nextDiagnostics;
-        diagnosticsDelay.restart();
         if (!accepted)
             return false;
         session.quality = mode;
@@ -365,6 +388,11 @@ Item {
     function fetchProviders(session) {
         if (!valid(session))
             return;
+        if (!hasNetworkPerm) {
+            loading = false;
+            deadline.stop();
+            return;
+        }
         // Request order follows provider priority, so the most trusted feed is
         // already in flight while lower-ranked fallbacks are still queued.
         let jobs = [
@@ -398,29 +426,9 @@ Item {
         let next = Object.assign({}, providerDiagnostics);
         next[provider] = details;
         providerDiagnostics = next;
-        diagnosticsDelay.restart();
-    }
-    Timer {
-        id: diagnosticsDelay
-        interval: 100
-        onTriggered: {
-            diagnosticsWriter.path = Caching.getCacheDir("lyrics") + "/provider-status.json";
-            diagnosticsWriter.save({
-                track: root.currentTrackKey,
-                source: root.source,
-                mode: root.syncMode,
-                updatedAt: Date.now(),
-                providers: root.providerDiagnostics
-            });
-        }
-    }
-    JsonStateFile {
-        id: diagnosticsWriter
-        preload: false
-        printErrors: false
     }
     function request(session, url, callback, options) {
-        if (!valid(session))
+        if (!valid(session) || !hasNetworkPerm)
             return;
         let xhr = requestFactory();
         options = options || {};
@@ -739,22 +747,23 @@ Item {
     function loadLocalLyricsContent(content, key) {
         if (key !== currentTrackKey || !content)
             return;
-        let lines = Codec.parse(content, duration);
+        let isTtml = /<tt\b|<p\b[^>]*\bbegin=/i.test(content);
+        let lines = isTtml ? Codec.parseTtml(content, duration) : Codec.parse(content, duration);
         if (!lines.length)
             return;
         cancelRequests();
         searchDelay.stop();
         lyrics = lines;
         displayedKey = key;
-        source = "Local";
+        source = isTtml ? "Local TTML" : "Local";
         loading = false;
-        remember(key, lines, "Local", providerRank("Local"));
+        remember(key, lines, source, providerRank(source));
         cacheWriter.path = cachePath(key);
         cacheWriter.save({
             version: 1,
             key: key,
-            source: "Local",
-            selectionScore: providerRank("Local"),
+            source: source,
+            selectionScore: providerRank(source),
             lines: lines
         });
         seekRevision++;
@@ -772,7 +781,7 @@ Item {
         }
         if (path.indexOf("/") !== 0)
             return;
-        if (/\.ttml$|\.xml$/i.test(path)) {
+        if (/\.ttml$|\.xml$/i.test(path) && hasExecPerm) {
             let loader = ttmlReader.createObject(root, {
                 key: currentTrackKey,
                 reqId: generation,

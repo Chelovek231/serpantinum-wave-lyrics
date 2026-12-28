@@ -27,6 +27,7 @@ MusicEqualizerState {
 
     SpicyLyricsService {
         id: fallbackLyricsService
+        plugin: popupRoot.plugin
     }
 
     property alias maskRectOuter: borderLayer.maskRectOuter

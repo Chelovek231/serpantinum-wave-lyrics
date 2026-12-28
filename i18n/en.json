@@ -4,5 +4,7 @@
   "replace_builtin": "Replace built-in music widget",
   "replace_builtin_desc": "Open this player directly from the built-in bar music widget and music shortcut",
   "blur": "Blur surrounding lines",
-  "blur_desc": "Softly blur inactive lines the further they are from the active line"
+  "blur_desc": "Softly blur inactive lines the further they are from the active line",
+  "mode_word": "Word",
+  "mode_line": "Line"
 }

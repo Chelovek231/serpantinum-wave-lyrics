@@ -16,6 +16,7 @@ PluginMain {
 
     SpicyLyricsService {
         id: sharedLyricsService
+        plugin: root.plugin
     }
 
     function _ensureRegistry() {
@@ -134,14 +135,14 @@ PluginMain {
 
     Connections {
         target: Shell.ShellRouter ? Shell.ShellRouter.masterWindow : null
-        enabled: root.surfacePatched
+        enabled: root.surfacePatched || root.pendingEvict
 
         function onIsVisibleChanged() {
             let mw = Shell.ShellRouter ? Shell.ShellRouter.masterWindow : null;
             if (root.pendingEvict && mw && !mw.isClosing && !mw.isVisible && mw.currentActive === "hidden") {
                 root.pendingEvict = false;
                 if (typeof mw.evictWidgetCache === "function") mw.evictWidgetCache();
-                rewarmTimer.restart();
+                if (root.surfacePatched) rewarmTimer.restart();
             }
         }
 
@@ -150,11 +151,12 @@ PluginMain {
             if (root.pendingEvict && mw && !mw.isClosing && !mw.isVisible && mw.currentActive === "hidden") {
                 root.pendingEvict = false;
                 if (typeof mw.evictWidgetCache === "function") mw.evictWidgetCache();
-                rewarmTimer.restart();
+                if (root.surfacePatched) rewarmTimer.restart();
             }
         }
 
         function onWidgetCacheChanged() {
+            if (!root.surfacePatched) return;
             let mw = Shell.ShellRouter ? Shell.ShellRouter.masterWindow : null;
             if (mw && !mw.isVisible && mw.currentActive === "hidden" && mw.widgetCache && !mw.widgetCache["music"]) {
                 rewarmTimer.restart();

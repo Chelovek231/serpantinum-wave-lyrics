@@ -47,7 +47,9 @@ Item {
             anchors.centerIn: parent
             text: {
                 if (!lyricsView.service || !lyricsView.service.source) return "";
-                let mode = lyricsView.service.syncMode === "word" ? " · Word" : (lyricsView.service.syncMode === "line" ? " · Line" : "");
+                let wLabel = lyricsView.plugin ? lyricsView.plugin.t("mode_word", "Word") : "Word";
+                let lLabel = lyricsView.plugin ? lyricsView.plugin.t("mode_line", "Line") : "Line";
+                let mode = lyricsView.service.syncMode === "word" ? (" · " + wLabel) : (lyricsView.service.syncMode === "line" ? (" · " + lLabel) : "");
                 return lyricsView.service.source + mode;
             }
             font.family: ThemeBackend.fontFamily
