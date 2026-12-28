@@ -1,0 +1,15 @@
+{
+  "name": "Wave Lyrics",
+  "description": "Native music popup with letter-by-letter synced lyrics from LyricsPlus, AMLL TTML, LRCLIB Word-Sync, and NetEase YRC.",
+  "replace_builtin": "Replace built-in music widget",
+  "replace_builtin_desc": "Open this player with letter-by-letter lyrics directly from the built-in bar music widget and music shortcut",
+  "bounce": "Active word hop & stretch",
+  "bounce_desc": "Gently lift and slightly widen the active word as it is sung",
+  "offset": "Lyrics offset, ms",
+  "glow": "Glow on active words",
+  "glow_desc": "Add a soft glow behind sustained words currently being sung",
+  "blur": "Blur surrounding lines",
+  "blur_desc": "Softly blur lines the further they are from the currently playing one",
+  "source_local": "Local file",
+  "source_shell": "Synced LRC"
+}

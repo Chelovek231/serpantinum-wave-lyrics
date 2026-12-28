@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "id": "chelovek231.wave-lyrics",
+  "name": "@name",
+  "version": "1.0.0",
+  "description": "@description",
+  "authors": [
+    "Chelovek231"
+  ],
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://github.com/Chelovek231/serpantinum-wave-lyrics",
+  "tags": [
+    "music",
+    "lyrics",
+    "karaoke",
+    "media"
+  ],
+  "serpantinum": ">=2.8.0",
+  "api": 1,
+  "icon": "󰝚",
+  "i18n": "i18n",
+  "permissions": [
+    "media",
+    "network"
+  ],
+  "main": "Main.qml",
+  "contributes": {
+    "barModules": [
+      {
+        "id": "wave",
+        "name": "@name",
+        "icon": "󰝚",
+        "face": "BarWave.qml"
+      }
+    ],
+    "popups": [
+      {
+        "id": "player",
+        "file": "PlayerPopup.qml",
+        "width": 625,
+        "height": 565
+      }
+    ],
+    "settings": [
+      {
+        "key": "replaceBuiltin",
+        "type": "switch",
+        "label": "@replace_builtin",
+        "description": "@replace_builtin_desc",
+        "default": true
+      },
+      {
+        "key": "bounce",
+        "type": "switch",
+        "label": "@bounce",
+        "description": "@bounce_desc",
+        "default": true
+      },
+      {
+        "key": "glow",
+        "type": "switch",
+        "label": "@glow",
+        "description": "@glow_desc",
+        "default": true
+      },
+      {
+        "key": "blur",
+        "type": "switch",
+        "label": "@blur",
+        "description": "@blur_desc",
+        "default": false
+      },
+      {
+        "key": "offset",
+        "type": "number",
+        "label": "@offset",
+        "default": 0,
+        "min": -5000,
+        "max": 5000
+      }
+    ]
+  }
+}
