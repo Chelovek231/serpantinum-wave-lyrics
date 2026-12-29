@@ -69,6 +69,17 @@ MusicEqualizerState {
         if (bottomSectionSwitch.currentIndex === 1) playAudioIntro();
     }
 
+    property string pluginTab: ""
+    readonly property var pluginTabs: (typeof PluginManager !== "undefined" && typeof PluginManager.additionsFor === "function")
+        ? PluginManager.additionsFor("music.tab")
+        : []
+
+    onPluginTabsChanged: {
+        if (pluginTab === "") return;
+        let index = pluginTabs.findIndex(tab => tab.key === pluginTab);
+        bottomSectionSwitch.currentIndex = index < 0 ? 0 : 3 + index;
+    }
+
     readonly property bool lyricsWanted: popupRoot.active && (bottomSectionSwitch.currentIndex === 2)
 
     SubscriptionGate {
@@ -88,7 +99,8 @@ MusicEqualizerState {
         sequence: "Tab"
         enabled: popupRoot.active
         onActivated: {
-            bottomSectionSwitch.currentIndex = (bottomSectionSwitch.currentIndex + 1) % 3;
+            let count = (bottomSectionSwitch.options && bottomSectionSwitch.options.length > 0) ? bottomSectionSwitch.options.length : 3;
+            bottomSectionSwitch.currentIndex = (bottomSectionSwitch.currentIndex + 1) % count;
         }
     }
 
@@ -96,7 +108,8 @@ MusicEqualizerState {
         sequence: "Backtab"
         enabled: popupRoot.active
         onActivated: {
-            bottomSectionSwitch.currentIndex = (bottomSectionSwitch.currentIndex + 2) % 3;
+            let count = (bottomSectionSwitch.options && bottomSectionSwitch.options.length > 0) ? bottomSectionSwitch.options.length : 3;
+            bottomSectionSwitch.currentIndex = (bottomSectionSwitch.currentIndex + count - 1) % count;
         }
     }
 
@@ -607,7 +620,10 @@ MusicEqualizerState {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             width: parent.width
-                            x: popupRoot.bottomSectionSwitch.currentIndex === 2 ? 0 : parent.width + popupRoot.s(24)
+                            x: {
+                                if (popupRoot.bottomSectionSwitch.currentIndex === 2) return 0;
+                                return popupRoot.bottomSectionSwitch.currentIndex < 2 ? parent.width + popupRoot.s(24) : -parent.width - popupRoot.s(24);
+                            }
                             opacity: popupRoot.bottomSectionSwitch.currentIndex === 2 ? 1.0 : 0.0
                             visible: opacity > 0.0
                             clip: true
@@ -624,6 +640,42 @@ MusicEqualizerState {
                                     SpicyMusicLyricsTab {
                                         root: popupRoot
                                         plugin: popupRoot.plugin
+                                    }
+                                }
+                            }
+                        }
+
+                        Item {
+                            id: pluginTabsSlot
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: parent.width
+                            x: popupRoot.pluginTab !== "" ? 0 : parent.width + popupRoot.s(24)
+                            visible: popupRoot.pluginTabs.length > 0
+                            clip: true
+                            onXChanged: if (ThemeBackend.liquidGlass && popupRoot.active) bgBlur.pokeTrack()
+
+                            Behavior on x { NumberAnimation { duration: 400; easing.type: Easing.OutQuart } }
+
+                            Loader {
+                                id: pluginTabsLoader
+                                anchors.fill: parent
+                                readonly property bool wanted: popupRoot.pluginTabs.length > 0
+                                function syncSource() {
+                                    if (wanted) {
+                                        if (status === Loader.Null) {
+                                            setSource("qs:@/qs/plugins/PluginTabs.qml", { place: "music.tab" });
+                                        }
+                                    } else {
+                                        source = "";
+                                    }
+                                }
+                                onWantedChanged: syncSource()
+                                Component.onCompleted: syncSource()
+                                onLoaded: {
+                                    if (item) {
+                                        item.current = Qt.binding(() => popupRoot.pluginTab);
+                                        item.shown = Qt.binding(() => popupRoot.active);
                                     }
                                 }
                             }
