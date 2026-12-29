@@ -40,7 +40,7 @@ Item {
     property real returnDelay: 4000
     property bool userScrolling: false
     property bool animate: false
-    property bool _initializedScroll: false
+    property bool _snapPending: true
     property real targetY: 0
     property real activeItemCenterY: 0
     readonly property bool isStatic: service.syncMode === "static"
@@ -117,6 +117,8 @@ Item {
         return Math.max(center - column.height - lineHeight / 2, Math.min(center - lineHeight / 2 + s(24), y));
     }
     function scrollBy(delta) {
+        _snapPending = false;
+        initialSnapRelease.stop();
         userScrolling = true;
         animate = true;
         targetY = clampY(targetY + delta / 120 * itemStep * 1.5);
@@ -124,6 +126,8 @@ Item {
     }
     function returnToPlayingLine() {
         returnTimer.stop();
+        _snapPending = false;
+        initialSnapRelease.stop();
         userScrolling = false;
         animate = true;
         targetY = autoY;
@@ -138,17 +142,33 @@ Item {
     }
     function follow() {
         if (!userScrolling) {
-            animate = _initializedScroll;
+            animate = !_snapPending;
             targetY = autoY;
         }
     }
+    function snapNow() {
+        if (userScrolling)
+            return;
+        animate = false;
+        targetY = autoY;
+    }
+    Timer {
+        id: initialSnapRelease
+        interval: 120
+        running: true
+        onTriggered: {
+            if (!root.userScrolling) {
+                root.animate = false;
+                root.targetY = root.autoY;
+            }
+            root._snapPending = false;
+        }
+    }
     Component.onCompleted: {
+        snapNow();
         Qt.callLater(function () {
-            if (!root)
-                return;
-            root.animate = false;
-            root.targetY = root.autoY;
-            root._initializedScroll = true;
+            if (root && root._snapPending)
+                root.snapNow();
         });
     }
     onAutoYChanged: follow()
@@ -157,18 +177,22 @@ Item {
     Connections {
         target: root.service
         function onLyricsChanged() {
+            root._snapPending = true;
             root.animate = false;
             root.userScrolling = false;
             returnTimer.stop();
+            initialSnapRelease.restart();
             Qt.callLater(function () {
                 if (!root)
                     return;
-                root.targetY = root.autoY;
+                root.snapNow();
             });
         }
         function onSeekRevisionChanged() {
-            if (!root.userScrolling)
+            if (!root.userScrolling) {
+                root.animate = !root._snapPending;
                 root.targetY = root.autoY;
+            }
         }
     }
     Timer {
@@ -193,6 +217,8 @@ Item {
         property real start: 0
         onActiveChanged: {
             if (active) {
+                root._snapPending = false;
+                initialSnapRelease.stop();
                 start = column.y;
                 root.animate = false;
                 root.userScrolling = true;
@@ -227,6 +253,7 @@ Item {
             width: parent.width
             y: root.targetY
             spacing: root.lineSpacing
+            onHeightChanged: if (root._snapPending) root.snapNow()
             Behavior on y {
                 enabled: root.animate && !drag.active
                 SmoothedAnimation {

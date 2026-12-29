@@ -102,8 +102,10 @@ Item {
 
     function subscribe() {
         subscribers++;
-        triggerSearch();
+        if (player && typeof player.positionChanged === "function")
+            player.positionChanged();
         syncPosition(true);
+        triggerSearch();
     }
     function unsubscribe() {
         subscribers = Math.max(0, subscribers - 1);
