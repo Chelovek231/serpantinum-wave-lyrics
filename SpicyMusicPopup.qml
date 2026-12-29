@@ -619,7 +619,6 @@ MusicEqualizerState {
                             Loader {
                                 id: lyricsViewLoader
                                 anchors.fill: parent
-                                asynchronous: true
                                 active: popupRoot.active && (popupRoot.bottomSectionSwitch.currentIndex === 2 || lyricsViewSlot.opacity > 0.001)
                                 sourceComponent: Component {
                                     SpicyMusicLyricsTab {
