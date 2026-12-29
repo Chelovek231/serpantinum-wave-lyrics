@@ -14,16 +14,28 @@ Item {
     readonly property var service: root.viewport.service
     readonly property bool isStatic: !!line.static
     readonly property bool hasWordTimings: !!line.words && line.words.length > 0
+    readonly property string lineText: (root.line.words && root.line.words.length) ? root.line.words.map(w => w.text).join("") : (root.line.text || "")
+    readonly property int lineHorizontalAlignment: root.line.agent === "v2" && root.viewport.alignment === "left" ? Text.AlignRight : root.viewport.effectiveHorizontalAlignment
     readonly property color plainTextColor: viewport.inactiveLineColor
     // Line-only lyrics have no lit word overlay, so the current line itself
     // carries the accent. It uses the same configurable activeLineColor as
     // word-karaoke; neighbouring lines stay neutral.
-    readonly property color lineTextColor: !isStatic && active && !hasWordTimings ? viewport.activeLineColor : plainTextColor
+    readonly property color lineTextColor: !isStatic && !root.line.interlude && ((hasWordTimings && sung) || (!hasWordTimings && active)) ? viewport.activeLineColor : plainTextColor
     property alias renderedTextColor: fallbackText.color
     readonly property bool active: !isStatic && service.currentPosition >= line.time && service.currentPosition < activeUntil
     readonly property bool sung: !isStatic && service.currentPosition >= activeUntil
     readonly property int distance: Math.abs(lineIndex - Math.max(0, viewport.focusedIndex))
     readonly property real fontSize: root.viewport.baseActiveFont * (line.background ? .75 : 1)
+    readonly property bool nearViewport: {
+        if (root.viewport.userScrolling || root.isStatic) {
+            let top = root.y + root.viewport.columnY;
+            let bot = top + root.height;
+            let pad = root.viewport.itemStep * 3;
+            return bot >= -pad && top <= root.viewport.height + pad;
+        }
+        let anchor = Math.max(0, root.viewport.scrollIndex);
+        return Math.abs(lineIndex - anchor) <= 6;
+    }
     // Brightness shared by the active line's plain text and the inactive
     // lines, so the karaoke line does not look darker than its neighbours.
     readonly property real restOpacity: root.viewport.inactiveOpacity >= 0 ? root.viewport.inactiveOpacity : .51
@@ -56,7 +68,7 @@ Item {
     function fragmentAt(index) {
         return wordFragments.itemAt(index);
     }
-    height: Math.max(root.viewport.lineHeight, measure.contentHeight)
+    height: Math.max(root.viewport.lineHeight, fallbackText.contentHeight)
     opacity: !inRange ? 0 : isStatic || active ? 1 : root.viewport.inactiveOpacity >= 0 ? root.viewport.inactiveOpacity : sung ? .497 : .51
     Behavior on opacity {
         NumberAnimation {
@@ -64,7 +76,18 @@ Item {
             easing.type: Easing.OutCubic
         }
     }
+    onNearViewportChanged: {
+        if (!nearViewport) {
+            if (fragments.length)
+                fragments = [];
+            layoutReady = false;
+        } else if (hasWordTimings && !line.interlude) {
+            queueLayout();
+        }
+    }
     function queueLayout() {
+        if (!hasWordTimings || !nearViewport || line.interlude)
+            return;
         if (layoutQueued)
             return;
         layoutQueued = true;
@@ -76,7 +99,8 @@ Item {
         });
     }
     function relayout() {
-        if (width <= 0 || !line)
+        let measure = measureLoader.item;
+        if (width <= 0 || !line || !hasWordTimings || !nearViewport || !measure)
             return;
         let parts = [], offset = 0, words = line.words || [];
         let lastWordIndex = words.length - 1;
@@ -102,7 +126,7 @@ Item {
                 }
                 let next = measure.positionToRectangle(offset);
                 let sameRow = next.y === r.y;
-                let advance = sameRow ? Math.abs(next.x - r.x) : metrics.advanceWidth(text);
+                let advance = sameRow ? Math.abs(next.x - r.x) : measure.advanceWidth(text);
                 let x = sameRow ? Math.min(r.x, next.x) : r.x;
                 if (!current || Math.abs(current.y - r.y) > .5) {
                     current = {
@@ -140,42 +164,61 @@ Item {
         layoutReady = true;
     }
     onWidthChanged: queueLayout()
-    onLineChanged: queueLayout()
+    onLineChanged: {
+        layoutReady = false;
+        if (hasWordTimings && nearViewport && !line.interlude)
+            queueLayout();
+        else if (fragments.length)
+            fragments = [];
+    }
     onFontSizeChanged: queueLayout()
-    Component.onCompleted: queueLayout()
+    Component.onCompleted: {
+        if (hasWordTimings && nearViewport && !line.interlude)
+            queueLayout();
+    }
     Connections {
         target: root.viewport
         function onAlignmentChanged() {
             root.queueLayout();
         }
     }
-    FontMetrics {
-        id: metrics
-        font: measure.font
-    }
-    TextEdit {
-        id: measure
-        x: root.viewport.sideMargin
-        width: Math.max(1, root.width - 2 * root.viewport.sideMargin)
-        text: (root.line.words && root.line.words.length) ? root.line.words.map(w => w.text).join("") : (root.line.text || "")
-        textFormat: TextEdit.PlainText
-        readOnly: true
-        selectByMouse: false
-        activeFocusOnPress: false
-        wrapMode: TextEdit.Wrap
-        horizontalAlignment: root.line.agent === "v2" && root.viewport.alignment === "left" ? TextEdit.AlignRight : root.viewport.effectiveHorizontalAlignment
-        font.family: root.viewport.fontFamily
-        font.pixelSize: root.fontSize
-        font.weight: root.viewport.fontWeight
-        padding: 0
-        visible: false
-        onContentSizeChanged: root.queueLayout()
+    Loader {
+        id: measureLoader
+        active: root.hasWordTimings && root.nearViewport && !root.line.interlude
+        onLoaded: root.queueLayout()
+        sourceComponent: Component {
+            TextEdit {
+                id: measureEdit
+                x: root.viewport.sideMargin
+                width: Math.max(1, root.width - 2 * root.viewport.sideMargin)
+                text: root.lineText
+                textFormat: TextEdit.PlainText
+                readOnly: true
+                selectByMouse: false
+                activeFocusOnPress: false
+                wrapMode: TextEdit.Wrap
+                horizontalAlignment: root.lineHorizontalAlignment
+                font.family: root.viewport.fontFamily
+                font.pixelSize: root.fontSize
+                font.weight: root.viewport.fontWeight
+                padding: 0
+                visible: false
+                onContentSizeChanged: root.queueLayout()
+                function advanceWidth(ch) {
+                    return measureMetrics.advanceWidth(ch);
+                }
+                FontMetrics {
+                    id: measureMetrics
+                    font: measureEdit.font
+                }
+            }
+        }
     }
     Item {
         id: visual
         width: root.width
         height: root.height
-        transformOrigin: measure.horizontalAlignment === TextEdit.AlignRight ? Item.Right : root.viewport.effectiveTransformOrigin
+        transformOrigin: root.lineHorizontalAlignment === Text.AlignRight ? Item.Right : root.viewport.effectiveTransformOrigin
         // Following the rendered position keeps the zoom and scroll in step.
         scale: {
             if (root.isStatic)
@@ -184,7 +227,7 @@ Item {
             let t = Math.min(1, distance / Math.max(1, 3 * root.viewport.itemStep));
             return 1 - .15 * t * t * (3 - 2 * t);
         }
-        layer.enabled: root.viewport.effectsEnabled && root.blurRadius > .01
+        layer.enabled: root.viewport.effectsEnabled && root.nearViewport && root.blurRadius > .01
         layer.effect: MultiEffect {
             blurEnabled: true
             blurMax: 16
@@ -193,14 +236,15 @@ Item {
         }
         Text {
             id: fallbackText
-            x: measure.x
-            width: measure.width
-            height: measure.contentHeight
-            text: measure.text
+            x: root.viewport.sideMargin
+            width: Math.max(1, root.width - 2 * root.viewport.sideMargin)
+            text: root.lineText
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            horizontalAlignment: measure.horizontalAlignment
-            font: measure.font
+            horizontalAlignment: root.lineHorizontalAlignment
+            font.family: root.viewport.fontFamily
+            font.pixelSize: root.fontSize
+            font.weight: root.viewport.fontWeight
             color: root.lineTextColor
             opacity: root.isStatic || root.active ? 1 : root.unlitOpacity
             visible: !root.line.interlude && (!root.line.words.length || !root.layoutReady)
@@ -218,7 +262,7 @@ Item {
                 required property var modelData
                 fragment: modelData
                 lineView: root
-                x: measure.x + modelData.x
+                x: root.viewport.sideMargin + modelData.x
                 y: modelData.y
                 width: modelData.width
                 height: modelData.height

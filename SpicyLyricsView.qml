@@ -33,12 +33,14 @@ Item {
     property string fontFamily: typeof ThemeBackend !== "undefined" ? ThemeBackend.fontFamily : "sans-serif"
     property int fontWeight: Font.Bold
     property real centerRatio: .44
+    readonly property real columnY: column.y
     readonly property real scrollCenterY: height * centerRatio - column.y
     readonly property int followDuration: 460
     property real maxInactiveBlur: s(6.83125)
     property real returnDelay: 4000
     property bool userScrolling: false
     property bool animate: false
+    property bool _initializedScroll: false
     property real targetY: 0
     property real activeItemCenterY: 0
     readonly property bool isStatic: service.syncMode === "static"
@@ -136,9 +138,18 @@ Item {
     }
     function follow() {
         if (!userScrolling) {
-            animate = true;
+            animate = _initializedScroll;
             targetY = autoY;
         }
+    }
+    Component.onCompleted: {
+        Qt.callLater(function () {
+            if (!root)
+                return;
+            root.animate = false;
+            root.targetY = root.autoY;
+            root._initializedScroll = true;
+        });
     }
     onAutoYChanged: follow()
     onWidthChanged: Qt.callLater(follow)
@@ -150,6 +161,8 @@ Item {
             root.userScrolling = false;
             returnTimer.stop();
             Qt.callLater(function () {
+                if (!root)
+                    return;
                 root.targetY = root.autoY;
             });
         }

@@ -13,22 +13,19 @@ MusicEqualizerState {
     focus: true
 
     property var plugin: PluginManager.contextFor("chelovek231.wave-lyrics")
-    readonly property var lyricsService: (plugin && plugin.main && plugin.main.lyricsService) ? plugin.main.lyricsService : fallbackLyricsService
-    property bool _eqLoaded: false
-    property bool _audioLoaded: false
-    property bool _lyricsLoaded: false
+    readonly property var lyricsService: (plugin && plugin.main && plugin.main.lyricsService)
+        ? plugin.main.lyricsService
+        : fallbackLyricsLoader.item
     property bool _evictOnHide: false
 
-    function _ensureActiveTabLoaded() {
-        let idx = bottomSectionSwitch ? bottomSectionSwitch.currentIndex : 0;
-        if (idx === 0) _eqLoaded = true;
-        else if (idx === 1) _audioLoaded = true;
-        else if (idx === 2) _lyricsLoaded = true;
-    }
-
-    SpicyLyricsService {
-        id: fallbackLyricsService
-        plugin: popupRoot.plugin
+    Loader {
+        id: fallbackLyricsLoader
+        active: !(popupRoot.plugin && popupRoot.plugin.main && popupRoot.plugin.main.lyricsService)
+        sourceComponent: Component {
+            SpicyLyricsService {
+                plugin: popupRoot.plugin
+            }
+        }
     }
 
     property alias maskRectOuter: borderLayer.maskRectOuter
@@ -109,7 +106,6 @@ MusicEqualizerState {
         }
         updateLyricsSubscription();
         if (active) {
-            _ensureActiveTabLoaded();
             forceActiveFocus();
             resetAndPlayIntro();
             triggerLocalArtFetch();
@@ -133,19 +129,11 @@ MusicEqualizerState {
         }
     }
 
-    Connections {
-        target: popupRoot.bottomSectionSwitch
-        function onCurrentIndexChanged() {
-            if (popupRoot.active) popupRoot._ensureActiveTabLoaded();
-        }
-    }
-
     Component.onCompleted: {
         if (popupRoot.eqData) {
             popupRoot.savedEqData = Object.assign({}, popupRoot.eqData);
         }
         if (active) {
-            _ensureActiveTabLoaded();
             forceActiveFocus();
             resetAndPlayIntro();
             triggerLocalArtFetch();
@@ -452,6 +440,7 @@ MusicEqualizerState {
             Loader {
                 id: bgEffectsLoader
                 anchors.fill: parent
+                asynchronous: true
                 active: popupRoot.active && ThemeBackend.elementOpacity >= 0.999
                 sourceComponent: Component {
                     Item {
@@ -573,7 +562,8 @@ MusicEqualizerState {
                             Loader {
                                 id: eqViewLoader
                                 anchors.fill: parent
-                                active: popupRoot.active && popupRoot._eqLoaded
+                                asynchronous: true
+                                active: popupRoot.active && (popupRoot.bottomSectionSwitch.currentIndex === 0 || eqViewSlot.opacity > 0.001)
                                 sourceComponent: Component {
                                     MusicEqView {
                                         root: popupRoot
@@ -602,7 +592,8 @@ MusicEqualizerState {
                             Loader {
                                 id: audioViewLoader
                                 anchors.fill: parent
-                                active: popupRoot.active && popupRoot._audioLoaded
+                                asynchronous: true
+                                active: popupRoot.active && (popupRoot.bottomSectionSwitch.currentIndex === 1 || audioViewSlot.opacity > 0.001)
                                 sourceComponent: Component {
                                     MusicAudioView {
                                         root: popupRoot
@@ -628,7 +619,8 @@ MusicEqualizerState {
                             Loader {
                                 id: lyricsViewLoader
                                 anchors.fill: parent
-                                active: popupRoot.active && popupRoot._lyricsLoaded
+                                asynchronous: true
+                                active: popupRoot.active && (popupRoot.bottomSectionSwitch.currentIndex === 2 || lyricsViewSlot.opacity > 0.001)
                                 sourceComponent: Component {
                                     SpicyMusicLyricsTab {
                                         root: popupRoot
